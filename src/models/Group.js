@@ -8,8 +8,7 @@ const prayerRequestSchema = new mongoose.Schema({
 
 const groupTodoItemSchema = new mongoose.Schema({
   title: { type: String, required: true, trim: true },
-  completedByUserIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
-  completionDate: { type: String, default: '' },
+  // Who completed it is not stored here: it comes from each member's TodoItem for their own day
 }, { timestamps: true });
 
 const groupSchema = new mongoose.Schema({

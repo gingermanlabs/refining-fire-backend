@@ -3,19 +3,22 @@ const Group = require('../models/Group');
 const User = require('../models/User');
 const TodoItem = require('../models/TodoItem');
 const authMiddleware = require('../middleware/auth');
+const { memberDay } = require('../utils/day');
+const { groupTodoUpsert, materializeDay, withCompletions } = require('../services/todoDays');
 
 const router = express.Router();
 router.use(authMiddleware);
 
-function todayString() {
-  return new Date().toISOString().slice(0, 10);
+async function serializeGroup(group, req) {
+  const [serialized] = await withCompletions([group], req.user._id, req.today);
+  return serialized;
 }
 
 // GET /api/groups — get groups the current user belongs to
 router.get('/', async (req, res) => {
   try {
     const groups = await Group.find({ memberIds: req.user._id });
-    res.json(groups);
+    res.json(await withCompletions(groups, req.user._id, req.today));
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -27,17 +30,7 @@ router.get('/:id', async (req, res) => {
     const group = await Group.findOne({ _id: req.params.id, memberIds: req.user._id });
     if (!group) return res.status(404).json({ message: 'Group not found.' });
 
-    const today = req.query.date || todayString();
-    const groupObj = group.toObject();
-    // Return empty completedByUserIds for any item whose completionDate is not today
-    groupObj.todoItems = groupObj.todoItems.map(item => {
-      if (item.completionDate !== today) {
-        return { ...item, completedByUserIds: [] };
-      }
-      return item;
-    });
-
-    res.json(groupObj);
+    res.json(await serializeGroup(group, req));
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -66,7 +59,7 @@ router.post('/', async (req, res) => {
       memberIds: [req.user._id],
     });
     await User.findByIdAndUpdate(req.user._id, { $addToSet: { groupIds: group._id } });
-    res.status(201).json(group);
+    res.status(201).json(await serializeGroup(group, req));
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -86,21 +79,15 @@ router.post('/join', async (req, res) => {
       await group.save();
       await User.findByIdAndUpdate(req.user._id, { $addToSet: { groupIds: group._id } });
 
-      // Add today's group todos as personal todo entries for this new member
-      const today = todayString();
-      for (const item of group.todoItems) {
-        await TodoItem.create({
-          userId: req.user._id,
-          title: item.title,
-          date: today,
-          source: 'group',
-          groupId: group._id,
-          groupTodoItemId: item._id,
-        });
+      // Add today's group todos for this new member. Upserts, so rejoining cannot duplicate them
+      if (group.todoItems.length > 0) {
+        await TodoItem.bulkWrite(
+          group.todoItems.map(item => groupTodoUpsert(req.user._id, group, item, req.today))
+        );
       }
     }
 
-    res.json(group);
+    res.json(await serializeGroup(group, req));
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -115,24 +102,19 @@ router.post('/:groupId/todos', async (req, res) => {
     const group = await Group.findOne({ _id: req.params.groupId, adminId: req.user._id });
     if (!group) return res.status(403).json({ message: 'Only the group admin can add tasks.' });
 
-    group.todoItems.push({ title, completedByUserIds: [] });
+    group.todoItems.push({ title });
     await group.save();
     const newItem = group.todoItems[group.todoItems.length - 1];
 
-    // Fan out: create a personal TodoItem for each member for today
-    const today = todayString();
-    await TodoItem.insertMany(
-      group.memberIds.map(memberId => ({
-        userId: memberId,
-        title,
-        date: today,
-        source: 'group',
-        groupId: group._id,
-        groupTodoItemId: newItem._id,
-      }))
-    );
+    // Fan out: create a TodoItem for each member on that member's own today
+    const members = await User.find({ _id: { $in: group.memberIds } }, { timeZone: 1 });
+    await TodoItem.bulkWrite(members.map(member => {
+      const isRequester = String(member._id) === String(req.user._id);
+      const day = isRequester ? req.today : memberDay(member, req.today);
+      return groupTodoUpsert(member._id, group, newItem, day);
+    }));
 
-    res.status(201).json(newItem);
+    res.status(201).json({ ...newItem.toObject(), completedByUserIds: [] });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -168,33 +150,19 @@ router.patch('/:groupId/todos/:todoId/toggle', async (req, res) => {
     const item = group.todoItems.id(req.params.todoId);
     if (!item) return res.status(404).json({ message: 'Task not found.' });
 
-    const uid = req.user._id.toString();
     const isCompleted = req.body.isCompleted;
-    const today = req.body.date || todayString();
-
-    // Reset stale completion state on a new day before applying toggle
-    if (item.completionDate !== today) {
-      item.completedByUserIds = [];
-      item.completionDate = today;
+    if (typeof isCompleted !== 'boolean') {
+      return res.status(400).json({ message: 'isCompleted is required.' });
     }
 
-    if (isCompleted) {
-      if (!item.completedByUserIds.map(String).includes(uid)) {
-        item.completedByUserIds.push(req.user._id);
-      }
-    } else {
-      item.completedByUserIds = item.completedByUserIds.filter(id => id.toString() !== uid);
-    }
-    await group.save();
-
-    // Sync the personal TodoItem
-    await TodoItem.findOneAndUpdate(
-      { userId: req.user._id, groupTodoItemId: req.params.todoId, date: today },
-      { isCompleted },
-      { new: true }
+    await materializeDay(req.user._id, req.today);
+    await TodoItem.updateMany(
+      { userId: req.user._id, groupTodoItemId: item._id, date: req.today },
+      { isCompleted }
     );
 
-    res.json(item);
+    const serialized = await serializeGroup(group, req);
+    res.json(serialized.todoItems.find(t => String(t._id) === String(item._id)));
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

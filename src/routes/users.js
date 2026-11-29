@@ -3,8 +3,9 @@ const multer = require('multer');
 const { S3Client } = require('@aws-sdk/client-s3');
 const multerS3 = require('multer-s3');
 const User = require('../models/User');
-const TodoItem = require('../models/TodoItem');
 const authMiddleware = require('../middleware/auth');
+const { memberDay } = require('../utils/day');
+const { computeStreak } = require('../services/todoDays');
 
 const router = express.Router();
 
@@ -49,51 +50,16 @@ router.put('/me/avatar', authMiddleware, upload.single('avatar'), async (req, re
 
 // ── Member streak (for any user — accessible to group members) ────────────────
 
-function todayString() {
-  return new Date().toISOString().slice(0, 10);
-}
-
 // GET /api/users/:userId/streak
 router.get('/:userId/streak', authMiddleware, async (req, res) => {
   try {
-    const userId = req.params.userId;
+    const { userId } = req.params;
+    const member = await User.findById(userId, { timeZone: 1 });
+    if (!member) return res.status(404).json({ message: 'User not found.' });
 
-    const allDates = await TodoItem.distinct('date', { userId });
-    const sortedDates = allDates.sort().reverse();
-
-    let currentStreak = 0;
-    let longestStreak = 0;
-    let tempStreak = 0;
-
-    const today = todayString();
-    let cursor = today;
-
-    for (const date of sortedDates) {
-      if (date > cursor) continue;
-      if (date !== cursor) break;
-
-      const todos = await TodoItem.find({ userId, date });
-      const allDone = todos.length > 0 && todos.every(t => t.isCompleted);
-
-      if (allDone) {
-        tempStreak++;
-        longestStreak = Math.max(longestStreak, tempStreak);
-        const d = new Date(cursor);
-        d.setDate(d.getDate() - 1);
-        cursor = d.toISOString().slice(0, 10);
-      } else {
-        if (date === today) {
-          const d = new Date(cursor);
-          d.setDate(d.getDate() - 1);
-          cursor = d.toISOString().slice(0, 10);
-        } else {
-          break;
-        }
-      }
-    }
-    currentStreak = tempStreak;
-
-    res.json({ userId, currentStreak, longestStreak });
+    const isSelf = String(member._id) === String(req.user._id);
+    const today = isSelf ? req.today : memberDay(member, req.today);
+    res.json(await computeStreak(member._id, today));
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

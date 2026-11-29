@@ -13,5 +13,6 @@ const todoItemSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 todoItemSchema.index({ userId: 1, date: 1 });
+todoItemSchema.index({ groupTodoItemId: 1, userId: 1, date: 1 });
 
 module.exports = mongoose.model('TodoItem', todoItemSchema);

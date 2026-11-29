@@ -11,8 +11,18 @@ const TodoItem = require('./models/TodoItem');
 
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/refining_fire';
 
-const today = new Date().toISOString().slice(0, 10);
-const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+// The apps send the device's local date as "today", so seed with local dates, not UTC
+function localDateString(date) {
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+// Seed users share this machine's zone, so their "today" matches the seeded dates
+const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+const now = new Date();
+const today = localDateString(now);
+const yesterday = localDateString(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
 
 async function seed() {
   await mongoose.connect(MONGODB_URI);
@@ -28,10 +38,10 @@ async function seed() {
 
   // ── Users ────────────────────────────────────────────────────────────────
   const [alex, brooke, carlos, dana] = await User.create([
-    { username: 'alex',   password: 'password123', displayName: 'Alex Rivera' },
-    { username: 'brooke', password: 'password123', displayName: 'Brooke Chen' },
-    { username: 'carlos', password: 'password123', displayName: 'Carlos Mendez' },
-    { username: 'dana',   password: 'password123', displayName: 'Dana Park' },
+    { username: 'alex',   password: 'password123', displayName: 'Alex Rivera', timeZone },
+    { username: 'brooke', password: 'password123', displayName: 'Brooke Chen', timeZone },
+    { username: 'carlos', password: 'password123', displayName: 'Carlos Mendez', timeZone },
+    { username: 'dana',   password: 'password123', displayName: 'Dana Park', timeZone },
   ]);
   console.log('Created 4 users');
 
@@ -42,10 +52,10 @@ async function seed() {
     adminId: alex._id,
     memberIds: [alex._id, brooke._id, carlos._id],
     todoItems: [
-      { title: 'Wake up by 6 AM',             completedByUserIds: [alex._id, brooke._id] },
-      { title: '20 minutes of exercise',       completedByUserIds: [alex._id] },
-      { title: 'No phone for first 30 minutes', completedByUserIds: [alex._id, brooke._id, carlos._id] },
-      { title: 'Read for 15 minutes',          completedByUserIds: [] },
+      { title: 'Wake up by 6 AM' },
+      { title: '20 minutes of exercise' },
+      { title: 'No phone for first 30 minutes' },
+      { title: 'Read for 15 minutes' },
     ],
   });
 
@@ -62,9 +72,9 @@ async function seed() {
     adminId: brooke._id,
     memberIds: [brooke._id, carlos._id, dana._id],
     todoItems: [
-      { title: 'Study for 2 hours',       completedByUserIds: [brooke._id, dana._id] },
-      { title: 'Review yesterday\'s notes', completedByUserIds: [brooke._id] },
-      { title: 'No social media until 6 PM', completedByUserIds: [] },
+      { title: 'Study for 2 hours' },
+      { title: 'Review yesterday\'s notes' },
+      { title: 'No social media until 6 PM' },
     ],
   });
 

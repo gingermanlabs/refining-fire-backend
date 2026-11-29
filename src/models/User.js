@@ -31,6 +31,10 @@ const userSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Group',
   }],
+  timeZone: {
+    type: String,
+    default: null, // last IANA zone reported by the user's app
+  },
 }, { timestamps: true });
 
 userSchema.pre('save', async function (next) {
@@ -46,6 +50,7 @@ userSchema.methods.comparePassword = function (candidate) {
 userSchema.methods.toSafeObject = function () {
   const obj = this.toObject();
   delete obj.password;
+  delete obj.timeZone; // reveals location, so it is not shared with group members
   obj.id = obj._id;
   return obj;
 };
