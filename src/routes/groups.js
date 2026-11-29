@@ -52,7 +52,13 @@ router.get('/:id/members', async (req, res) => {
 router.post('/', async (req, res) => {
   try {
     const { name } = req.body;
-    if (!name) return res.status(400).json({ message: 'name is required.' });
+    if (typeof name !== 'string' || !name.trim()) {
+      return res.status(400).json({ message: 'name is required.' });
+    }
+    const { maxlength } = Group.schema.path('name').options;
+    if (name.trim().length > maxlength) {
+      return res.status(400).json({ message: `Group name must be ${maxlength} characters or fewer.` });
+    }
     const group = await Group.create({
       name,
       adminId: req.user._id,
@@ -266,6 +272,9 @@ router.post('/:groupId/poke', async (req, res) => {
   try {
     const { targetUserId, todoId } = req.body;
     if (!targetUserId) return res.status(400).json({ message: 'targetUserId is required.' });
+    if (String(targetUserId) === String(req.user._id)) {
+      return res.status(400).json({ message: 'You cannot poke yourself.' });
+    }
 
     const group = await Group.findOne({ _id: req.params.groupId, memberIds: req.user._id });
     if (!group) return res.status(404).json({ message: 'Group not found.' });
