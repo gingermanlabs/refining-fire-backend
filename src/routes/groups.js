@@ -4,7 +4,9 @@ const User = require('../models/User');
 const TodoItem = require('../models/TodoItem');
 const authMiddleware = require('../middleware/auth');
 const { memberDay } = require('../utils/day');
-const { groupTodoUpsert, materializeDay, withCompletions } = require('../services/todoDays');
+const {
+  groupTodoUpsert, materializeDay, settleDeletedGroupTask, withCompletions,
+} = require('../services/todoDays');
 const { HttpError, invalid, notFound, forbidden, route } = require('../utils/errors');
 const validate = require('../utils/validate');
 
@@ -114,8 +116,8 @@ router.post('/:groupId/todos', route(async (req, res) => {
   res.status(201).json({ ...newItem.toObject(), completedByUserIds: [] });
 }));
 
-// DELETE /api/groups/:groupId/todos/:todoId — admin removes a group todo for everyone, including
-// past records (the apps warn about this before calling)
+// DELETE /api/groups/:groupId/todos/:todoId — admin removes a group todo for everyone from today
+// onward. Past days and completed check-offs are kept.
 router.delete('/:groupId/todos/:todoId', route(async (req, res) => {
   const group = await adminGroup(req, 'remove');
   const item = group.todoItems.id(req.params.todoId);
@@ -123,7 +125,7 @@ router.delete('/:groupId/todos/:todoId', route(async (req, res) => {
 
   item.deleteOne();
   await group.save();
-  await TodoItem.deleteMany({ groupTodoItemId: req.params.todoId });
+  await settleDeletedGroupTask(group, item._id, req.user._id, req.today);
 
   res.status(204).send();
 }));

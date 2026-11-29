@@ -1,6 +1,7 @@
 const express = require('express');
 const { randomUUID } = require('crypto');
 const TodoItem = require('../models/TodoItem');
+const Group = require('../models/Group');
 const authMiddleware = require('../middleware/auth');
 const { materializeDay, computeStreak } = require('../services/todoDays');
 const { notFound, route } = require('../utils/errors');
@@ -16,8 +17,11 @@ router.get('/streak', route(async (req, res) => {
 
 // GET /api/todos/today
 router.get('/today', route(async (req, res) => {
-  await materializeDay(req.user._id, req.today);
-  res.json(await TodoItem.find({ userId: req.user._id, date: req.today }));
+  const liveTaskIds = new Set((await materializeDay(req.user._id, req.today)).map(String));
+  const items = await TodoItem.find({ userId: req.user._id, date: req.today });
+  // A deleted group task's completed record stays for the streak, but is no longer a task to show
+  res.json(items.filter(item =>
+    item.source !== 'group' || !item.groupTodoItemId || liveTaskIds.has(String(item.groupTodoItemId))));
 }));
 
 // POST /api/todos
@@ -40,6 +44,11 @@ router.patch('/:id/toggle', route(async (req, res) => {
   const isCompleted = validate.boolean(req.body.isCompleted, 'isCompleted');
   const item = await TodoItem.findOne({ _id: req.params.id, userId: req.user._id });
   if (!item) throw notFound('This task no longer exists.');
+  // The kept history of a deleted group task can't be changed
+  if (item.source === 'group' && item.groupTodoItemId
+      && !(await Group.exists({ 'todoItems._id': item.groupTodoItemId }))) {
+    throw notFound('Task not found.');
+  }
   item.isCompleted = isCompleted;
   await item.save();
   res.json(item);

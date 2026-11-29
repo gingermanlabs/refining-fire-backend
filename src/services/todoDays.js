@@ -1,7 +1,7 @@
 const TodoItem = require('../models/TodoItem');
 const Group = require('../models/Group');
 const User = require('../models/User');
-const { previousDay, memberDay } = require('../utils/day');
+const { previousDay, earliestCurrentDay, memberDay } = require('../utils/day');
 
 // Upsert that creates a user's record for a group task on one day, if it is missing
 function groupTodoUpsert(userId, group, item, day) {
@@ -17,7 +17,9 @@ function groupTodoUpsert(userId, group, item, day) {
 }
 
 // Creates all of a user's missing records for a day. A day must be complete before any of it
-// is checked off, otherwise the streak would see a partial day as fully done.
+// is checked off, otherwise the streak would see a partial day as fully done. It then drops that
+// day's unfinished records of deleted group tasks, which could never be checked off.
+// Returns the ids of the user's group tasks that still exist.
 async function materializeDay(userId, day) {
   const groups = await Group.find({ memberIds: userId });
   const operations = groups.flatMap(group =>
@@ -45,6 +47,36 @@ async function materializeDay(userId, day) {
   }
 
   if (operations.length > 0) await TodoItem.bulkWrite(operations);
+
+  // Only after the upserts, so the day never looks complete while records are still missing
+  const liveTaskIds = groups.flatMap(group => group.todoItems.map(item => item._id));
+  await TodoItem.deleteMany({
+    userId,
+    date: day,
+    source: 'group',
+    isCompleted: false,
+    groupTodoItemId: { $ne: null, $nin: liveTaskIds },
+  });
+  return liveTaskIds;
+}
+
+// Call after a group task has been removed from its group. History is kept so that earned streaks
+// are not lost: every check-off and every past day stays. Each member only loses the unfinished
+// record from their own today onward.
+async function settleDeletedGroupTask(group, itemId, requesterId, requesterDay) {
+  // For a member whose zone is unknown, any day that may still be their today counts as unfinished
+  const unknownZoneDay = [requesterDay, earliestCurrentDay()].sort()[0];
+  const members = await User.find({ _id: { $in: group.memberIds } }, { timeZone: 1 });
+
+  for (const member of members) {
+    const from = String(member._id) === String(requesterId)
+      ? requesterDay
+      : memberDay(member, unknownZoneDay);
+    const days = await TodoItem.distinct('date', {
+      userId: member._id, groupTodoItemId: itemId, isCompleted: false, date: { $gte: from },
+    });
+    for (const day of days) await materializeDay(member._id, day);
+  }
 }
 
 // Adds completedByUserIds to each group task. Every member is judged on their own "today".
@@ -106,4 +138,6 @@ async function computeStreak(userId, today) {
   return { userId, currentStreak: streak, longestStreak: streak };
 }
 
-module.exports = { groupTodoUpsert, materializeDay, withCompletions, computeStreak };
+module.exports = {
+  groupTodoUpsert, materializeDay, settleDeletedGroupTask, withCompletions, computeStreak,
+};

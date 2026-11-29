@@ -32,9 +32,14 @@ function previousDay(day) {
   return date.toISOString().slice(0, 10);
 }
 
+// The earliest date it can currently be anywhere in the world
+function earliestCurrentDay(now) {
+  return dayInZone('Etc/GMT+12', now);
+}
+
 // "Today" for a user who is not making the request. fallbackDay covers users with no saved zone.
 function memberDay(member, fallbackDay) {
   return member.timeZone ? dayInZone(member.timeZone) : fallbackDay;
 }
 
-module.exports = { isValidTimeZone, isValidDay, dayInZone, previousDay, memberDay };
+module.exports = { isValidTimeZone, isValidDay, dayInZone, previousDay, earliestCurrentDay, memberDay };
