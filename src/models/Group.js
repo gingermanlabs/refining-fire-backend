@@ -3,7 +3,9 @@ const { nanoid } = require('nanoid');
 
 const prayerRequestSchema = new mongoose.Schema({
   userId:  { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-  message: { type: String, required: true, trim: true, maxlength: 500 },
+  // Length is enforced in the route. A schema limit here would make every save of a group that
+  // already holds a longer request fail.
+  message: { type: String, required: true, trim: true },
 }, { timestamps: true });
 
 const groupTodoItemSchema = new mongoose.Schema({

@@ -8,6 +8,7 @@ const authRoutes  = require('./routes/auth');
 const todoRoutes  = require('./routes/todos');
 const groupRoutes = require('./routes/groups');
 const userRoutes  = require('./routes/users');
+const { HttpError, errorHandler } = require('./utils/errors');
 
 const app = express();
 
@@ -23,7 +24,7 @@ app.use(cors({
     if (!origin || ALLOWED_ORIGINS.includes(origin)) {
       callback(null, true);
     } else {
-      callback(new Error(`CORS: origin ${origin} not allowed`));
+      callback(new HttpError(403, 'FORBIDDEN', 'This origin is not allowed.'));
     }
   },
   credentials: true,
@@ -40,13 +41,9 @@ app.use('/api/users',  userRoutes);
 app.get('/health', (_, res) => res.json({ status: 'ok' }));
 
 // 404
-app.use((req, res) => res.status(404).json({ message: `Route ${req.method} ${req.path} not found.` }));
+app.use((req, res, next) => next(new HttpError(404, 'NOT_FOUND', 'Not found.')));
 
-// Error handler
-app.use((err, req, res, _next) => {
-  console.error(err);
-  res.status(500).json({ message: 'Internal server error.' });
-});
+app.use(errorHandler);
 
 // DB + start
 const PORT = process.env.PORT || 3000;

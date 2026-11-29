@@ -6,6 +6,8 @@ const User = require('../models/User');
 const authMiddleware = require('../middleware/auth');
 const { memberDay } = require('../utils/day');
 const { computeStreak } = require('../services/todoDays');
+const { HttpError, invalid, notFound, route } = require('../utils/errors');
+const { values } = require('../utils/uiContract.generated');
 
 const router = express.Router();
 
@@ -29,40 +31,32 @@ const storage = multerS3({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB max
+  limits: { fileSize: values.avatarMaxBytes },
   fileFilter: (_req, file, cb) => {
     if (file.mimetype.startsWith('image/')) cb(null, true);
-    else cb(new Error('Only image files are allowed.'));
+    else cb(new HttpError(415, 'UNSUPPORTED_FILE_TYPE', 'Only image files are allowed.'));
   },
 });
 
 // PUT /api/users/me/avatar
-router.put('/me/avatar', authMiddleware, upload.single('avatar'), async (req, res) => {
-  try {
-    if (!req.file) return res.status(400).json({ message: 'No file uploaded.' });
-    req.user.avatarURL = `${process.env.R2_PUBLIC_URL}/avatars/${req.user._id}.jpg`;
-    await req.user.save();
-    res.json(req.user.toSafeObject());
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
+router.put('/me/avatar', authMiddleware, upload.single('avatar'), route(async (req, res) => {
+  if (!req.file) throw invalid('No file uploaded.', 'avatar');
+  req.user.avatarURL = `${process.env.R2_PUBLIC_URL}/avatars/${req.user._id}.jpg`;
+  await req.user.save();
+  res.json(req.user.toSafeObject());
+}));
 
 // ── Member streak (for any user — accessible to group members) ────────────────
 
 // GET /api/users/:userId/streak
-router.get('/:userId/streak', authMiddleware, async (req, res) => {
-  try {
-    const { userId } = req.params;
-    const member = await User.findById(userId, { timeZone: 1 });
-    if (!member) return res.status(404).json({ message: 'User not found.' });
+router.get('/:userId/streak', authMiddleware, route(async (req, res) => {
+  const { userId } = req.params;
+  const member = await User.findById(userId, { timeZone: 1 });
+  if (!member) throw notFound('User not found.');
 
-    const isSelf = String(member._id) === String(req.user._id);
-    const today = isSelf ? req.today : memberDay(member, req.today);
-    res.json(await computeStreak(member._id, today));
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
+  const isSelf = String(member._id) === String(req.user._id);
+  const today = isSelf ? req.today : memberDay(member, req.today);
+  res.json(await computeStreak(member._id, today));
+}));
 
 module.exports = router;

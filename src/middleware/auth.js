@@ -1,33 +1,38 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const { isValidTimeZone, isValidDay, dayInZone } = require('../utils/day');
+const { HttpError, invalid } = require('../utils/errors');
+
+// The apps delete the saved sign-in on a 401, so it must mean the token is really unusable.
+// A database failure is a 500.
+const unauthenticated = message => new HttpError(401, 'UNAUTHENTICATED', message);
 
 module.exports = async function authMiddleware(req, res, next) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ message: 'No token provided.' });
+    return next(unauthenticated('No token provided.'));
   }
 
-  const token = authHeader.slice(7);
+  let userId;
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await User.findById(decoded.id);
-    if (!user) return res.status(401).json({ message: 'User not found.' });
-    req.user = user;
+    userId = jwt.verify(authHeader.slice(7), process.env.JWT_SECRET).id;
   } catch {
-    return res.status(401).json({ message: 'Invalid or expired token.' });
+    return next(unauthenticated('Invalid or expired token.'));
   }
 
   try {
-    await resolveRequestDay(req, res, next);
+    const user = await User.findById(userId);
+    if (!user) return next(unauthenticated('User not found.'));
+    req.user = user;
+    await resolveRequestDay(req, next);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    next(err.name === 'CastError' ? unauthenticated('Invalid or expired token.') : err);
   }
 };
 
 // Sets req.today, the requesting user's current day. The app's time zone wins. Older app
 // versions send only a date, and anything else falls back to the saved zone, then UTC.
-async function resolveRequestDay(req, res, next) {
+async function resolveRequestDay(req, next) {
   const timeZone = req.get('X-Time-Zone');
 
   if (isValidTimeZone(timeZone)) {
@@ -41,7 +46,7 @@ async function resolveRequestDay(req, res, next) {
 
   const clientDay = req.query.date ?? req.body?.date;
   if (clientDay !== undefined && !isValidDay(clientDay)) {
-    return res.status(400).json({ message: 'date must be a valid YYYY-MM-DD day.' });
+    return next(invalid('date must be a valid YYYY-MM-DD day.', 'date'));
   }
   req.today = clientDay ?? dayInZone(req.user.timeZone || 'UTC');
   next();

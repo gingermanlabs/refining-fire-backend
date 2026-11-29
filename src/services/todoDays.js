@@ -86,7 +86,8 @@ async function withCompletions(groups, requesterId, requesterDay) {
 // Consecutive fully completed days ending today. An unfinished today does not break the streak.
 async function computeStreak(userId, today) {
   const dates = (await TodoItem.distinct('date', { userId })).sort().reverse();
-  let cursor = today;
+  // With nothing recorded today yet (a new day, or today's tasks deleted), count from yesterday
+  let cursor = dates.includes(today) ? today : previousDay(today);
   let streak = 0;
 
   for (const date of dates) {
