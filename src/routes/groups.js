@@ -9,6 +9,8 @@ const {
 } = require('../services/todoDays');
 const { HttpError, invalid, notFound, forbidden, route } = require('../utils/errors');
 const validate = require('../utils/validate');
+const { copy } = require('../utils/uiContract.generated');
+const { hasBlocked } = require('../services/moderation');
 
 const router = express.Router();
 router.use(authMiddleware);
@@ -25,20 +27,19 @@ async function memberGroup(groupId, req) {
   return group;
 }
 
-async function serializePrayers(group) {
-  await group.populate('prayerRequests.userId', '_id displayName username avatarURL');
-  return group.prayerRequests.filter(r => r.userId).map(r => ({
-    _id: r._id,
-    userId: r.userId._id,
-    message: r.message,
-    createdAt: r.createdAt,
-    user: {
-      _id: r.userId._id,
-      displayName: r.userId.displayName,
-      username: r.userId.username,
-      avatarURL: r.userId.avatarURL,
-    },
-  }));
+// The prayer requests `viewer` may see: not those of people they blocked or of suspended accounts
+async function serializePrayers(group, viewer) {
+  await group.populate('prayerRequests.userId', '_id displayName username avatarURL suspendedAt');
+  return group.prayerRequests
+    .filter(r => r.userId && !hasBlocked(viewer, r.userId._id)
+      && (!r.userId.suspendedAt || String(r.userId._id) === String(viewer._id)))
+    .map(r => ({
+      _id: r._id,
+      userId: r.userId._id,
+      message: r.message,
+      createdAt: r.createdAt,
+      user: User.publicUser(r.userId, viewer),
+    }));
 }
 
 // GET /api/groups — get groups the current user belongs to
@@ -56,7 +57,7 @@ router.get('/:id', route(async (req, res) => {
 router.get('/:id/members', route(async (req, res) => {
   const group = await memberGroup(req.params.id, req);
   const members = await User.find({ _id: { $in: group.memberIds } });
-  res.json(members.map(u => u.toSafeObject()));
+  res.json(members.map(member => User.publicUser(member, req.user)));
 }));
 
 // POST /api/groups — create group
@@ -73,21 +74,27 @@ router.post('/join', route(async (req, res) => {
   const group = await Group.findOne({ inviteCode: code });
   if (!group) throw new HttpError(404, 'INVALID_INVITE_CODE', 'Invalid invite code.', 'inviteCode');
 
+  let joined = group;
   const alreadyMember = group.memberIds.map(String).includes(req.user._id.toString());
   if (!alreadyMember) {
-    group.memberIds.push(req.user._id);
-    await group.save();
+    // One atomic update, so a group being deleted with its last member can't be joined
+    joined = await Group.findOneAndUpdate(
+      { _id: group._id, 'memberIds.0': { $exists: true } },
+      { $addToSet: { memberIds: req.user._id } },
+      { new: true }
+    );
+    if (!joined) throw new HttpError(404, 'INVALID_INVITE_CODE', 'Invalid invite code.', 'inviteCode');
     await User.findByIdAndUpdate(req.user._id, { $addToSet: { groupIds: group._id } });
 
     // Add today's group todos for this new member. Upserts, so rejoining cannot duplicate them
-    if (group.todoItems.length > 0) {
+    if (joined.todoItems.length > 0) {
       await TodoItem.bulkWrite(
-        group.todoItems.map(item => groupTodoUpsert(req.user._id, group, item, req.today))
+        joined.todoItems.map(item => groupTodoUpsert(req.user._id, joined, item, req.today))
       );
     }
   }
 
-  res.json(await serializeGroup(group, req));
+  res.json(await serializeGroup(joined, req));
 }));
 
 async function adminGroup(req, action) {
@@ -98,7 +105,7 @@ async function adminGroup(req, action) {
 
 // POST /api/groups/:groupId/todos — admin adds a group todo
 router.post('/:groupId/todos', route(async (req, res) => {
-  const title = validate.taskTitle(req.body.title);
+  const title = validate.groupTaskTitle(req.body.title);
   const group = await adminGroup(req, 'add');
 
   group.todoItems.push({ title });
@@ -149,7 +156,7 @@ router.patch('/:groupId/todos/:todoId/toggle', route(async (req, res) => {
 
 // GET /api/groups/:groupId/prayer-requests
 router.get('/:groupId/prayer-requests', route(async (req, res) => {
-  res.json(await serializePrayers(await memberGroup(req.params.groupId, req)));
+  res.json(await serializePrayers(await memberGroup(req.params.groupId, req), req.user));
 }));
 
 // POST /api/groups/:groupId/prayer-requests
@@ -163,7 +170,7 @@ router.post('/:groupId/prayer-requests', route(async (req, res) => {
     { $push: { prayerRequests: { userId: req.user._id, message } } },
     { new: true }
   );
-  res.status(201).json(await serializePrayers(updatedGroup));
+  res.status(201).json(await serializePrayers(updatedGroup, req.user));
 }));
 
 // DELETE /api/groups/:groupId/prayer-requests/:requestId
@@ -177,7 +184,7 @@ router.delete('/:groupId/prayer-requests/:requestId', route(async (req, res) => 
 
   request.deleteOne();
   await group.save();
-  res.json(await serializePrayers(group));
+  res.json(await serializePrayers(group, req.user));
 }));
 
 // POST /api/groups/:groupId/poke
@@ -191,6 +198,11 @@ router.post('/:groupId/poke', route(async (req, res) => {
   const group = await memberGroup(req.params.groupId, req);
   if (!group.memberIds.map(String).includes(targetUserId)) {
     throw invalid('Target user is not a member of this group.', 'targetUserId');
+  }
+  // The same answer whoever blocked whom, so a block isn't revealed
+  const target = await User.findById(targetUserId, { blockedUserIds: 1, suspendedAt: 1 });
+  if (!target || target.suspendedAt || hasBlocked(req.user, targetUserId) || hasBlocked(target, req.user._id)) {
+    throw forbidden(copy.cantPokeMember);
   }
 
   // No push notification is delivered yet: a poke is only recorded in the server log

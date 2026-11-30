@@ -3,6 +3,7 @@
 // schemas, so that older data over a limit can still be saved and deleted.
 const { limits } = require('./uiContract.generated');
 const { invalid } = require('./errors');
+const { allowed } = require('./contentFilter');
 
 const text = value => (typeof value === 'string' ? value : '');
 const singleLine = value => text(value).replace(/\s*[\r\n]+\s*/g, ' ').trim();
@@ -29,7 +30,7 @@ function newUsername(raw) {
   if (!new RegExp(rule.pattern).test(value)) {
     throw invalid('Use only letters, numbers, dot, underscore or hyphen.', 'username');
   }
-  return value;
+  return allowed(value, 'username');
 }
 
 // Passwords are never trimmed or echoed back
@@ -52,18 +53,23 @@ function signInCredentials({ username, password }) {
   return { username: name, password };
 }
 
-const displayName = raw => withinMax(
+// allowed() applies the content filter to everything other people can see
+const displayName = raw => allowed(withinMax(
   required(singleLine(raw), 'Display name', 'displayName'), limits.displayName, 'Display name', 'displayName'
-);
-const groupName = raw => withinMax(
+), 'displayName');
+const groupName = raw => allowed(withinMax(
   required(singleLine(raw), 'Group name', 'name'), limits.groupName, 'Group name', 'name'
-);
+), 'name');
+// Personal tasks are private, so only group tasks are filtered
 const taskTitle = raw => withinMax(
   required(singleLine(raw), 'Task title', 'title'), limits.taskTitle, 'Task title', 'title'
 );
-const prayerMessage = raw => withinMax(
+const groupTaskTitle = raw => allowed(taskTitle(raw), 'title');
+const prayerMessage = raw => allowed(withinMax(
   required(text(raw).trim(), 'Prayer request', 'message'), limits.prayerMessage, 'Prayer request', 'message'
-);
+), 'message');
+// Not filtered: a report may need to quote the content it is about
+const reportDetails = raw => withinMax(text(raw).trim(), limits.reportDetails, 'Details', 'details');
 const inviteCode = raw => required(text(raw).replace(/\s+/g, '').toUpperCase(), 'Invite code', 'inviteCode');
 
 function boolean(value, field) {
@@ -72,6 +78,6 @@ function boolean(value, field) {
 }
 
 module.exports = {
-  newUsername, newPassword, signInCredentials, displayName, groupName, taskTitle,
-  prayerMessage, inviteCode, boolean,
+  newUsername, newPassword, signInCredentials, displayName, groupName, taskTitle, groupTaskTitle,
+  prayerMessage, reportDetails, inviteCode, boolean,
 };

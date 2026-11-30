@@ -8,6 +8,7 @@ const mongoose = require('mongoose');
 const User = require('./models/User');
 const Group = require('./models/Group');
 const TodoItem = require('./models/TodoItem');
+const Report = require('./models/Report');
 
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/refining_fire';
 
@@ -33,15 +34,19 @@ async function seed() {
     User.deleteMany({}),
     Group.deleteMany({}),
     TodoItem.deleteMany({}),
+    Report.deleteMany({}),
   ]);
   console.log('Cleared existing data');
 
+  // Seed users have already accepted the community rules
+  const termsAcceptedAt = new Date();
+
   // ── Users ────────────────────────────────────────────────────────────────
   const [alex, brooke, carlos, dana] = await User.create([
-    { username: 'alex',   password: 'password123', displayName: 'Alex Rivera', timeZone },
-    { username: 'brooke', password: 'password123', displayName: 'Brooke Chen', timeZone },
-    { username: 'carlos', password: 'password123', displayName: 'Carlos Mendez', timeZone },
-    { username: 'dana',   password: 'password123', displayName: 'Dana Park', timeZone },
+    { username: 'alex',   password: 'password123', displayName: 'Alex Rivera', timeZone, termsAcceptedAt },
+    { username: 'brooke', password: 'password123', displayName: 'Brooke Chen', timeZone, termsAcceptedAt },
+    { username: 'carlos', password: 'password123', displayName: 'Carlos Mendez', timeZone, termsAcceptedAt },
+    { username: 'dana',   password: 'password123', displayName: 'Dana Park', timeZone, termsAcceptedAt },
   ]);
   console.log('Created 4 users');
 

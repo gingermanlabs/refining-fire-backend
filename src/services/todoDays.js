@@ -106,7 +106,8 @@ async function withCompletions(groups, requesterId, requesterDay) {
       .map(todo => `${todo.groupTodoItemId}:${todo.userId}`)
   );
 
-  return plainGroups.map(group => ({
+  // Prayer requests are left out: they have their own endpoint, which applies blocking
+  return plainGroups.map(({ prayerRequests, ...group }) => ({
     ...group,
     todoItems: group.todoItems.map(({ completionDate, ...item }) => ({
       ...item,
