@@ -8,6 +8,7 @@ const authRoutes  = require('./routes/auth');
 const todoRoutes  = require('./routes/todos');
 const groupRoutes = require('./routes/groups');
 const userRoutes  = require('./routes/users');
+const privacyPage = require('./pages/privacy');
 const { HttpError, errorHandler } = require('./utils/errors');
 
 const app = express();
@@ -39,6 +40,9 @@ app.use('/api/users',  userRoutes);
 
 // Health check
 app.get('/health', (_, res) => res.json({ status: 'ok' }));
+
+// Public pages
+app.get('/privacy', (_, res) => res.type('html').send(privacyPage));
 
 // 404
 app.use((req, res, next) => next(new HttpError(404, 'NOT_FOUND', 'Not found.')));
